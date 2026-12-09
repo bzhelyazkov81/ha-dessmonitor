@@ -7,6 +7,10 @@ families can therefore be added without duplicating network or HA logic.
 
 from __future__ import annotations
 
+from .. import custom_profile
+
+import time
+
 import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
@@ -225,6 +229,7 @@ class SmgModbusDriver:
         )
 
 
+
 class Pi30Driver:
     """Read-only standard PI30 driver; never selected from a cloud family hint."""
 
@@ -281,6 +286,77 @@ class Pi30Driver:
             device.device_address,
             "QPIGS",
         )
+        if device.serial == custom_profile.LOCAL_SERIAL and cycle % 2 == 0:
+            try:
+                result = await query_pi30(
+                    send,
+                    device.transport_device_code,
+                    device.collector_address,
+                    device.device_address,
+                    "QPIWS",
+                )
+                device.metadata.update(result)
+                device.metadata["QPIWS_updated_at"] = time.time()
+            except (TimeoutError, ProtocolError) as err:
+                _LOGGER.warning("QPIWS READ ERROR: %s", err)
+
+        if device.serial == custom_profile.LOCAL_SERIAL and cycle % 12 == 0:
+            try:
+                result = await query_pi30(
+                    send,
+                    device.transport_device_code,
+                    device.collector_address,
+                    device.device_address,
+                    "QFLAG",
+                )
+                device.metadata.update(result)
+                device.metadata["QFLAG_updated_at"] = time.time()
+            except (TimeoutError, ProtocolError) as err:
+                _LOGGER.warning("QFLAG READ ERROR: %s", err)
+
+        if device.serial == custom_profile.LOCAL_SERIAL and cycle % 24 == 0:
+            try:
+                result = await query_pi30(
+                    send,
+                    device.transport_device_code,
+                    device.collector_address,
+                    device.device_address,
+                    "QBEQI",
+                )
+                device.metadata.update(result)
+                device.metadata["QBEQI_updated_at"] = time.time()
+            except (TimeoutError, ProtocolError) as err:
+                _LOGGER.warning("QBEQI READ ERROR: %s", err)
+
+        if device.serial == custom_profile.LOCAL_SERIAL and cycle % 60 == 0:
+            for command in ("QMCHGCR", "QMUCHGCR"):
+                try:
+                    result = await query_pi30(
+                        send,
+                        device.transport_device_code,
+                        device.collector_address,
+                        device.device_address,
+                        command,
+                    )
+                    device.metadata.update(result)
+                    device.metadata[command + "_updated_at"] = time.time()
+                except (TimeoutError, ProtocolError) as err:
+                    _LOGGER.warning("%s READ ERROR: %s", command, err)
+
+        if device.serial == custom_profile.LOCAL_SERIAL and cycle % 120 == 0:
+            try:
+                result = await query_pi30(
+                    send,
+                    device.transport_device_code,
+                    device.collector_address,
+                    device.device_address,
+                    "QDI",
+                )
+                device.metadata.update(result)
+                device.metadata["QDI_updated_at"] = time.time()
+            except (TimeoutError, ProtocolError) as err:
+                _LOGGER.warning("QDI READ ERROR: %s", err)
+
         if "QMOD" not in device.disabled_queries:
             try:
                 values.update(
@@ -296,6 +372,56 @@ class Pi30Driver:
                 device.disabled_queries.add("QMOD")
             except (TimeoutError, ProtocolError):
                 return values
+        if device.serial == custom_profile.LOCAL_SERIAL:
+            values["PV1 Voltage"] = values["PV Voltage"]
+            values["PV1 Charger Current"] = values["PV Charging Current"]
+            values["PV1 Charger Power"] = values["PV Charge Power"]
+            try:
+                pv2 = await query_pi30(
+                    send, device.transport_device_code,
+                    device.collector_address, device.device_address,
+                    "QPIGS2",
+                )
+                values.update(pv2)
+                values["PV Total Charger Power"] = (
+                    values["PV1 Charger Power"] +
+                    values["PV2 Charger Power"]
+                )
+                values["outpower"] = values["PV Total Charger Power"] / 1000.0
+            except (TimeoutError, ProtocolError) as err:
+                _LOGGER.warning("PV2 READ ERROR: %s", err)
+        if device.serial == custom_profile.LOCAL_SERIAL:
+            if cycle % 12 == 0:
+                for command in ("QET", "QLT"):
+                    try:
+                        result = await query_pi30(
+                            send, device.transport_device_code,
+                            device.collector_address, device.device_address,
+                            command,
+                        )
+                        device.metadata.update(result)
+                        device.metadata[command + "_updated_at"] = time.time()
+                        _LOGGER.debug("LOCAL ENERGY %s: %r", command, result)
+                    except (TimeoutError, ProtocolError) as err:
+                        _LOGGER.warning("ENERGY READ ERROR %s: %s", command, err)
+            for command, key in (("QET", "energyTotal"), ("QLT", "Accumulated Load Power")):
+                age = time.time() - device.metadata.get(command + "_updated_at", 0)
+                if key in device.metadata and 0 <= age <= 180:
+                    values[key] = device.metadata[key]
+        if cycle % 6 == 0:
+            try:
+                device.metadata.update(
+                    await query_pi30(
+                        send,
+                        device.transport_device_code,
+                        device.collector_address,
+                        device.device_address,
+                        "QPIRI",
+                    )
+                )
+                device.metadata["settings_updated_at"] = time.time()
+            except (TimeoutError, ProtocolError):
+                pass
         return values
 
 

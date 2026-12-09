@@ -1,0 +1,5 @@
+{
+    "cloud_serial": "YOUR_CLOUD_SERIAL",
+    "local_serial": "YOUR_LOCAL_SERIAL",
+    "collector_pn": "YOUR_COLLECTOR_PN"
+}

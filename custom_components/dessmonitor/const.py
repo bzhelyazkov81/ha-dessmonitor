@@ -4,7 +4,7 @@ from collections.abc import Mapping
 from typing import Any, Final
 
 DOMAIN: Final = "dessmonitor"
-VERSION: Final = "2.5.0"
+VERSION: Final = "2.5.1"
 
 CONF_USERNAME: Final = "username"
 CONF_PASSWORD: Final = "password"
@@ -789,3 +789,93 @@ BINARY_SENSOR_TYPES: dict = {}
 # Reserved for future diagnostic sensor types
 # Not currently used but maintained for future expansion
 DIAGNOSTIC_SENSOR_TYPES: dict = {}
+
+# Local PI30 configuration diagnostics
+LOCAL_PI30_SETTINGS = {
+    "rated_grid_voltage": ("Rated Grid Voltage", "V"),
+    "rated_grid_current": ("Rated Grid Current", "A"),
+    "rated_output_voltage": ("Rated Output Voltage", "V"),
+    "rated_output_frequency": ("Rated Output Frequency", "Hz"),
+    "rated_output_current": ("Rated Output Current", "A"),
+    "rated_apparent_power": ("Rated Apparent Power", "VA"),
+    "rated_output_power": ("Rated Output Power", "W"),
+    "rated_battery_voltage": ("Rated Battery Voltage", "V"),
+    "battery_recharge_voltage": ("Battery Recharge Voltage", "V"),
+    "battery_under_voltage": ("Battery Under Voltage", "V"),
+    "battery_bulk_voltage": ("Battery Bulk Voltage", "V"),
+    "battery_float_voltage": ("Battery Float Voltage", "V"),
+    "maximum_charging_current": ("Maximum Charging Current", "A"),
+    "maximum_ac_charging_current": ("Maximum AC Charging Current", "A"),
+    "battery_type_code": ("Battery Type Code", ""),
+    "ac_input_range_code": ("AC Input Range Code", ""),
+}
+
+for _key, (_name, _unit) in LOCAL_PI30_SETTINGS.items():
+    SENSOR_TYPES[_name] = {
+        "name": _name,
+        "unit": _unit,
+        "icon": "mdi:cog",
+        "entity_category": "diagnostic",
+    }
+
+# Local PI30 warning status
+SENSOR_TYPES["Inverter Warning Status"] = {
+    "name": "Inverter Warning Status",
+    "unit": "",
+    "icon": "mdi:alert-circle-outline",
+    "entity_category": "diagnostic",
+}
+
+BINARY_SENSOR_TYPES["Inverter Warning Bits Active"] = {
+    "name": "Inverter Warning Bits Active",
+    "icon": "mdi:alert",
+}
+
+# Local PI30 feature flags
+LOCAL_PI30_FEATURES = {
+    "feature_flags": "Inverter Feature Flags",
+    "features_enabled": "Inverter Features Enabled",
+    "features_disabled": "Inverter Features Disabled",
+}
+
+for _key, _name in LOCAL_PI30_FEATURES.items():
+    SENSOR_TYPES[_name] = {
+        "name": _name,
+        "unit": None,
+        "icon": "mdi:cog-outline",
+        "entity_category": "diagnostic",
+    }
+
+# Local PI30 battery equalization settings
+SENSOR_TYPES["Battery Equalization Settings Raw"] = {
+    "name": "Battery Equalization Settings Raw",
+    "unit": None,
+    "icon": "mdi:battery-sync-outline",
+    "entity_category": "diagnostic",
+}
+
+# Local PI30 allowed charging currents
+LOCAL_PI30_CHARGE_RANGES = {
+    "allowed_charging_currents": (
+        "Allowed Charging Currents", "QMCHGCR"
+    ),
+    "allowed_ac_charging_currents": (
+        "Allowed AC Charging Currents", "QMUCHGCR"
+    ),
+}
+
+for _key, (_name, _command) in LOCAL_PI30_CHARGE_RANGES.items():
+    SENSOR_TYPES[_name] = {
+        "name": _name,
+        "unit": None,
+        "icon": "mdi:current-dc",
+        "entity_category": "diagnostic",
+    }
+
+# Local PI30 factory default settings
+SENSOR_TYPES["Factory Default Settings Raw"] = {
+    "name": "Factory Default Settings Raw",
+    "unit": None,
+    "icon": "mdi:factory",
+    "entity_category": "diagnostic",
+}

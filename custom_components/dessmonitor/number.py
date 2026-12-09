@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+from . import custom_profile
+
 import logging
 import math
+import time
 import re
 from typing import Any, cast
 
@@ -87,9 +90,27 @@ async def _async_build_number_entities(
             )
             continue
 
-        controls, current_values = await coordinator.async_get_controls_with_values(
-            pn, devcode, devaddr, device_sn
-        )
+        if (
+            getattr(coordinator, "is_hybrid", False)
+            and device_sn == custom_profile.CLOUD_SERIAL
+            and pn == custom_profile.COLLECTOR_PN
+        ):
+            for key in LOCAL_READ_NUMBERS:
+                entity_key = f"{device_sn}:{key}"
+                if entity_key not in known_entities:
+                    entities.append(LocalReadNumber(
+                        coordinator, device_sn, device_meta,
+                        collector_meta, key
+                    ))
+                    known_entities.add(entity_key)
+
+        try:
+            controls, current_values = await coordinator.async_get_controls_with_values(
+                pn, devcode, devaddr, device_sn
+            )
+        except Exception as err:
+            _LOGGER.warning("Cloud number discovery failed: %s", err)
+            continue
 
         for name, config in controls.items():
             if config.get("type") != "value":
@@ -100,6 +121,14 @@ async def _async_build_number_entities(
                 continue
 
             friendly_name = map_control_field(devcode, name)
+            local_key = friendly_name.lower().replace(" ", "_").replace("-", "_")
+            if (
+                getattr(coordinator, "is_hybrid", False)
+                and device_sn == custom_profile.CLOUD_SERIAL
+                and pn == custom_profile.COLLECTOR_PN
+                and local_key in LOCAL_READ_NUMBERS
+            ):
+                continue
             entity_key = f"{device_sn}:{param_id}"
             if entity_key in known_entities:
                 continue
@@ -290,3 +319,76 @@ class DessMonitorNumber(CoordinatorEntity, NumberEntity):
         except Exception as err:
             _LOGGER.error("Failed to set value for %s: %s", self._attr_unique_id, err)
             raise
+
+# Restore original numeric controls from local QPIRI.
+LOCAL_READ_NUMBERS = {
+    "battery_cut_off_voltage": "battery_under_voltage",
+    "bulk_charging_voltage": "battery_bulk_voltage",
+    "float_charging_voltage": "battery_float_voltage",
+}
+
+
+class LocalReadNumber(CoordinatorEntity, NumberEntity):
+
+    def __init__(self, coordinator, device_sn,
+                 device_meta, collector_meta, key):
+        super().__init__(coordinator)
+        self._device_sn = device_sn
+        self._key = key
+        self._field = LOCAL_READ_NUMBERS[key]
+
+        self._attr_unique_id = f"{device_sn}_{key}"
+        self._attr_name = (
+            device_meta.get("alias", "DessMonitor")
+            + " " + key.replace("_", " ").title()
+        )
+        self._attr_native_unit_of_measurement = "V"
+        self._attr_native_min_value = 0.0
+        self._attr_native_max_value = 100.0
+        self._attr_native_step = 0.1
+        self._attr_mode = NumberMode.BOX
+        self._attr_entity_category = EntityCategory.CONFIG
+        self._attr_device_info = create_device_info(
+            device_sn, device_meta, collector_meta
+        )
+
+    @property
+    def _settings(self):
+        return (self.coordinator.data or {}).get(
+            self._device_sn, {}
+        ).get("local_settings", {})
+
+    @property
+    def available(self):
+        age = time.time() - self._settings.get(
+            "settings_updated_at", 0
+        )
+        value = self._settings.get(self._field)
+        return (
+            super().available
+            and 0 <= age <= 90
+            and isinstance(value, (int, float))
+            and math.isfinite(value)
+            and 0 <= value <= 100
+        )
+
+    @property
+    def native_value(self):
+        if not self.available:
+            return None
+        return float(self._settings[self._field])
+
+    @property
+    def extra_state_attributes(self):
+        return {
+            "data_source": "Local PI30",
+            "write_enabled": False,
+            "settings_updated_at": self._settings.get(
+                "settings_updated_at"
+            ),
+        }
+
+    async def async_set_native_value(self, value):
+        raise ValueError(
+            "Local voltage setting is currently read-only"
+        )

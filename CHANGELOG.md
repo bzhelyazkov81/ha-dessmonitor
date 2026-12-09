@@ -7,6 +7,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.5.1] - 2026-12-09
+
+EASUN Custom Edition based on upstream v2.5.0.
+
+### Added
+
+- Extended PI30 telemetry for EASUN 11 kW.
+- Dual PV input measurements.
+- Local energy counters and extended inverter settings.
+- Local warning, feature and equalization diagnostics.
+- Installation-specific JSON profile.
+- Restricted local PI30 priority controls.
+
+### Changed
+
+- Removed hardcoded installation identifiers.
+- Improved hybrid local and cloud data integration.
+- Reduced routine diagnostic logging to DEBUG.
+- Added EASUN custom installation documentation.
+
+### Testing and limitations
+
+- Local telemetry verified on an EASUN 11 kW installation.
+- Local charging priority writes verified on hardware.
+- Local output priority writes remain unverified on hardware.
+- Compatibility with other models is not guaranteed.
+
+
 ## [2.5.0] - 2026-10-13
 
 This stable release includes all changes since 2.4.0, including everything shipped in 2.5.0-rc.1.

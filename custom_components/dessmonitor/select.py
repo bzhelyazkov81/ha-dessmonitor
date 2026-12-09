@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+from . import custom_profile
+
+import asyncio
 import logging
+from datetime import datetime, timezone
 from typing import Any, cast
 
 from homeassistant.components.select import SelectEntity
@@ -76,6 +80,29 @@ async def _async_build_select_entities(
         if not pn or devcode is None or devaddr is None:
             continue
 
+        if (
+            getattr(coordinator, "is_hybrid", False)
+            and device_sn == custom_profile.CLOUD_SERIAL
+            and pn == custom_profile.COLLECTOR_PN
+        ):
+            for key in LOCAL_READ_SELECTS:
+                entity_key = f"{device_sn}:{key}"
+                if entity_key not in known_entities:
+                    entities.append(LocalReadSelect(
+                        coordinator, device_sn, device_meta,
+                        collector_meta, key
+                    ))
+                    known_entities.add(entity_key)
+            for key in LOCAL_PRIORITY_OPTIONS:
+                entity_key = f"{device_sn}:{key}"
+                if entity_key not in known_entities:
+                    entities.append(LocalPrioritySelect(
+                        coordinator, device_sn, device_meta,
+                        collector_meta, key
+                    ))
+                    known_entities.add(entity_key)
+            continue
+
         controls, current_values = await coordinator.async_get_controls_with_values(
             pn, devcode, devaddr, device_sn
         )
@@ -114,6 +141,54 @@ async def _async_build_select_entities(
     return entities
 
 
+class SelectRefreshQueue:
+    """One sequential refresh queue per coordinator, independent of telemetry."""
+
+    def __init__(self) -> None:
+        self.entities: list[DessMonitorSelect] = []
+        self.timer: asyncio.TimerHandle | None = None
+        self.task: asyncio.Task | None = None
+
+    def add(self, entity: DessMonitorSelect) -> None:
+        self.entities.append(entity)
+        if self.timer is None and self.task is None:
+            self._schedule(0)
+
+    def remove(self, entity: DessMonitorSelect) -> None:
+        self.entities.remove(entity)
+        if self.timer is not None:
+            self.timer.cancel()
+            self.timer = None
+        if self.task is not None:
+            # Cancel an in-flight read before its entity leaves HA.
+            self.task.cancel()
+        elif self.entities:
+            self._schedule(300)
+
+    def _schedule(self, delay: float) -> None:
+        self.timer = asyncio.get_running_loop().call_later(delay, self._start)
+
+    def _start(self) -> None:
+        self.timer = None
+        if self.entities:
+            self.task = self.entities[0].hass.async_create_task(
+                self._run(), "dessmonitor_select_refresh"
+            )
+            self.task.add_done_callback(self._done)
+
+    def _done(self, task: asyncio.Task) -> None:
+        self.task = None
+        if self.entities:
+            self._schedule(300)
+
+    async def _run(self) -> None:
+        for index, entity in enumerate(list(self.entities)):
+            if index:
+                # Start the pause only after the previous read has finished.
+                await asyncio.sleep(2)
+            await entity._async_refresh_priority()
+
+
 class DessMonitorSelect(CoordinatorEntity, SelectEntity):
     """Representation of a DessMonitor select entity."""
 
@@ -139,6 +214,14 @@ class DessMonitorSelect(CoordinatorEntity, SelectEntity):
         self._all_options = dict(options_map)
         self._current_value = initial_value
         self._options_error: str | None = None
+        self._control_io_lock = asyncio.Lock()
+        self._priority_diagnostics = {
+            "priority_patch": "2.5.0-all-selects-3",
+            "priority_control_name": name,
+            "priority_control_id": param_id,
+            "priority_refresh_status": "not_started",
+            "priority_refresh_attempts": 0,
+        }
 
         # Initialize identity
         device_alias = device_meta.get("alias", "DessMonitor")
@@ -151,6 +234,68 @@ class DessMonitorSelect(CoordinatorEntity, SelectEntity):
         self._attr_entity_category = EntityCategory.CONFIG
 
         self._refresh_options()
+
+    async def async_added_to_hass(self) -> None:
+        """Join the shared queue for externally changed control values."""
+        await super().async_added_to_hass()
+        queue = getattr(self.coordinator, "_select_refresh_queue", None)
+        if queue is None:
+            queue = SelectRefreshQueue()
+            self.coordinator._select_refresh_queue = queue
+        queue.add(self)
+        self.async_on_remove(lambda: queue.remove(self))
+        self._priority_diagnostics["priority_refresh_status"] = "queued"
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Expose read diagnostics without credentials or device identifiers."""
+        return dict(self._priority_diagnostics)
+
+    async def _async_refresh_priority(self, _now=None) -> None:
+        """Read without writing; preserve the last value on a failed read."""
+        if self._control_io_lock.locked():
+            self._priority_diagnostics["priority_refresh_status"] = "busy"
+            self.async_write_ha_state()
+            return
+        async with self._control_io_lock:
+            coordinator = cast(DessMonitorDataUpdateCoordinator, self.coordinator)
+            self._priority_diagnostics["priority_refresh_attempts"] += 1
+            self._priority_diagnostics["priority_last_attempt"] = datetime.now(timezone.utc).isoformat()
+            self._priority_diagnostics["priority_refresh_status"] = "reading"
+            self._priority_diagnostics.pop("priority_refresh_error", None)
+            self.async_write_ha_state()
+            try:
+                result = await coordinator.api.get_device_control_value(
+                    self._collector_meta["pn"], self._device_meta["devcode"],
+                    self._device_meta["devaddr"], self._device_sn, self._param_id,
+                )
+                value = result.get("val")
+                if value is None:
+                    self._priority_diagnostics["priority_refresh_status"] = "missing_value"
+                    return
+                value = str(value)
+                if value not in self._all_options and value not in self._all_options.values():
+                    self._priority_diagnostics["priority_refresh_status"] = "unknown_value"
+                    _LOGGER.debug("Ignoring unknown control value")
+                    return
+                self._current_value = value
+                coordinator.ctrl_value_cache.setdefault(self._device_sn, {})[self._param_id] = value
+                self._refresh_options()
+                self._priority_diagnostics["priority_refresh_status"] = "success"
+                self._priority_diagnostics["priority_last_read_value"] = value
+            except Exception as err:
+                code = getattr(err, "code", None)
+                error = type(err).__name__
+                if isinstance(code, int):
+                    error += f" (code={code})"
+                self._priority_diagnostics["priority_refresh_status"] = "error"
+                self._priority_diagnostics["priority_refresh_error"] = error
+                _LOGGER.warning(
+                    "Control refresh failed: control=%s, id=%s, error=%s",
+                    self._param_name, self._param_id, error,
+                )
+            finally:
+                self.async_write_ha_state()
 
     @property
     def available(self) -> bool:
@@ -195,6 +340,11 @@ class DessMonitorSelect(CoordinatorEntity, SelectEntity):
         super()._handle_coordinator_update()
 
     async def async_select_option(self, option: str) -> None:
+        """Serialize writes with reads so a stale response cannot undo a write."""
+        async with self._control_io_lock:
+            await self._async_select_option_locked(option)
+
+    async def _async_select_option_locked(self, option: str) -> None:
         """Change the selected option."""
         coordinator = cast(DessMonitorDataUpdateCoordinator, self.coordinator)
         # A service call may arrive before the latest coordinator notification.
@@ -227,3 +377,181 @@ class DessMonitorSelect(CoordinatorEntity, SelectEntity):
         except Exception as err:
             _LOGGER.error("Failed to set option for %s: %s", self._attr_unique_id, err)
             raise
+
+
+LOCAL_PRIORITY_OPTIONS = {
+    "output_source_priority": {
+        0: "Utility Solar Bat",
+        1: "Solar Utility Bat",
+        2: "Solar Bat Utility",
+    },
+    "charging_source_priority": {
+        0: "Utility First",
+        1: "Solar First",
+        2: "Solar + Utility",
+        3: "Only Solar Charging Permitted",
+    },
+}
+
+
+class LocalPrioritySelect(CoordinatorEntity, SelectEntity):
+
+    def __init__(self, coordinator, device_sn,
+                 device_meta, collector_meta, key):
+        super().__init__(coordinator)
+        self._device_sn = device_sn
+        self._key = key
+        self._mapping = LOCAL_PRIORITY_OPTIONS[key]
+        self._attr_unique_id = f"{device_sn}_{key}"
+        self._attr_name = (
+            device_meta.get("alias", "DessMonitor")
+            + " " + key.replace("_", " ").title()
+        )
+        self._attr_options = list(self._mapping.values())
+        self._attr_entity_category = EntityCategory.CONFIG
+        self._attr_device_info = create_device_info(
+            device_sn, device_meta, collector_meta
+        )
+
+    @property
+    def _settings(self):
+        return (self.coordinator.data or {}).get(
+            self._device_sn, {}
+        ).get("local_settings", {})
+
+    @property
+    def available(self):
+        age = (
+            datetime.now(timezone.utc).timestamp()
+            - self._settings.get("settings_updated_at", 0)
+        )
+        return (
+            super().available
+            and 0 <= age <= 90
+            and self._settings.get(self._key) in self._mapping
+        )
+
+    @property
+    def current_option(self):
+        if not self.available:
+            return None
+        return self._mapping.get(self._settings.get(self._key))
+
+    @property
+    def extra_state_attributes(self):
+        return {
+            "data_source": "Local PI30",
+            "write_enabled": True,
+            "settings_updated_at": self._settings.get(
+                "settings_updated_at"
+            ),
+        }
+
+    async def async_select_option(self, option):
+        if not self.available:
+            raise ValueError("Local inverter settings unavailable")
+        allowed = {
+            "charging_source_priority": {
+                "Solar + Utility": 2,
+                "Only Solar Charging Permitted": 3,
+            },
+            "output_source_priority": {
+                "Utility Solar Bat": 0,
+                "Solar Bat Utility": 2,
+            },
+        }
+
+        options = allowed.get(self._key, {})
+
+        if option not in options:
+            raise ValueError("Priority not enabled for local control")
+
+        await self.coordinator.async_set_local_priority(
+            self._device_sn, self._key, options[option]
+        )
+
+# Restore original select entities using local QPIRI data.
+LOCAL_READ_SELECTS = {
+    "ac_input_range": (
+        "ac_input_range_code",
+        {0: "Appliance", 1: "UPS"},
+    ),
+    "output_voltage": (
+        "rated_output_voltage",
+        {v: str(float(v)) for v in (220, 230, 240)},
+    ),
+    "output_frequency": (
+        "rated_output_frequency",
+        {v: str(float(v)) for v in (50, 60)},
+    ),
+    "max._charging_current": (
+        "maximum_charging_current",
+        {v: str(float(v)) for v in range(10, 151, 10)},
+    ),
+    "max._ac_charging_current": (
+        "maximum_ac_charging_current",
+        {v: str(float(v)) for v in (2, *range(10, 151, 10))},
+    ),
+}
+
+
+class LocalReadSelect(CoordinatorEntity, SelectEntity):
+
+    def __init__(self, coordinator, device_sn,
+                 device_meta, collector_meta, key):
+        super().__init__(coordinator)
+        self._device_sn = device_sn
+        self._key = key
+        self._field, self._mapping = LOCAL_READ_SELECTS[key]
+
+        self._attr_unique_id = f"{device_sn}_{key}"
+        self._attr_name = (
+            device_meta.get("alias", "DessMonitor")
+            + " " + key.replace("_", " ").title()
+        )
+        self._attr_options = list(self._mapping.values())
+        self._attr_entity_category = EntityCategory.CONFIG
+        self._attr_device_info = create_device_info(
+            device_sn, device_meta, collector_meta
+        )
+
+    @property
+    def _settings(self):
+        return (self.coordinator.data or {}).get(
+            self._device_sn, {}
+        ).get("local_settings", {})
+
+    @property
+    def available(self):
+        age = (
+            datetime.now(timezone.utc).timestamp()
+            - self._settings.get("settings_updated_at", 0)
+        )
+        return (
+            super().available
+            and 0 <= age <= 90
+            and self._settings.get(self._field) in self._mapping
+        )
+
+    @property
+    def current_option(self):
+        if not self.available:
+            return None
+        return self._mapping.get(
+            self._settings.get(self._field)
+        )
+
+    @property
+    def extra_state_attributes(self):
+        return {
+            "data_source": "Local PI30",
+            "write_enabled": False,
+            "settings_updated_at": self._settings.get(
+                "settings_updated_at"
+            ),
+        }
+
+    async def async_select_option(self, option):
+        raise ValueError(
+            "Local setting is currently read-only"
+        )

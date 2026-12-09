@@ -16,6 +16,7 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
+from . import custom_profile
 from .api import DessMonitorAPI, DessMonitorError
 from .const import (
     CONF_CONNECTION_TYPE,
@@ -64,6 +65,13 @@ def _normalize_devcode(value: Any) -> int | None:
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up DessMonitor from a config entry."""
+    try:
+        profile = await hass.async_add_executor_job(
+            custom_profile.load_profile, hass.config.path("dessmonitor_profiles.json")
+        )
+    except (OSError, ValueError) as err:
+        raise ConfigEntryNotReady("Invalid DessMonitor custom profile") from err
+    custom_profile.activate(profile)
     hass.data.setdefault(DOMAIN, {})
 
     _LOGGER.debug("Setting up DessMonitor integration for entry: %s", entry.entry_id)

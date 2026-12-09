@@ -5,18 +5,18 @@
     "http"
   ],
   "codeowners": [
-    "@andreas-glaser"
+    "@bzhelyazkov81"
   ],
   "config_flow": true,
   "dependencies": [],
-  "documentation": "https://github.com/andreas-glaser/ha-dessmonitor",
+  "documentation": "https://github.com/bzhelyazkov81/ha-dessmonitor",
   "integration_type": "hub",
   "iot_class": "cloud_polling",
-  "issue_tracker": "https://github.com/andreas-glaser/ha-dessmonitor/issues",
+  "issue_tracker": "https://github.com/bzhelyazkov81/ha-dessmonitor/issues",
   "loggers": [
     "custom_components.dessmonitor"
   ],
   "quality_scale": "silver",
   "requirements": [],
-  "version": "2.5.0"
+  "version": "2.5.1"
 }

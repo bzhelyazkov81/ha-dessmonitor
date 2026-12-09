@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from . import custom_profile
+
 import logging
 from typing import Any, cast
 
@@ -27,6 +29,9 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from . import DessMonitorDataUpdateCoordinator
 from .const import DOMAIN, SENSOR_TYPES, UNITS
+from .const import LOCAL_PI30_SETTINGS
+from .const import LOCAL_PI30_FEATURES
+from .const import LOCAL_PI30_CHARGE_RANGES
 from .device_support import (
     apply_devcode_transformations,
     get_all_charger_priorities,
@@ -47,7 +52,25 @@ ENUM_SENSOR_TITLES = {
     "charger work enable",
 }
 
+
+LOCAL_PI30_SENSOR_TITLES = {
+    title for title, unit in LOCAL_PI30_SETTINGS.values()
+}
+
+LOCAL_PI30_SENSOR_TITLES.add("Inverter Warning Status")
+
+LOCAL_PI30_SENSOR_TITLES.update(LOCAL_PI30_FEATURES.values())
+
+LOCAL_PI30_SENSOR_TITLES.add("Battery Equalization Settings Raw")
+
+LOCAL_PI30_SENSOR_TITLES.update(
+    title for title, command in LOCAL_PI30_CHARGE_RANGES.values()
+)
+
+LOCAL_PI30_SENSOR_TITLES.add("Factory Default Settings Raw")
+
 DIAGNOSTIC_SENSOR_TITLES = {
+    *LOCAL_PI30_SENSOR_TITLES,
     "Output Voltage Setting",
     "Output priority",
     "Charger Source Priority",
@@ -394,6 +417,21 @@ class DessMonitorSensor(CoordinatorEntity, SensorEntity):
         return options
 
     @property
+    def available(self) -> bool:
+        if not super().available:
+            return False
+        if (
+            self._device_sn == custom_profile.CLOUD_SERIAL
+            and self._sensor_type in LOCAL_PI30_SENSOR_TITLES
+        ):
+            return self.native_value is not None
+        if self._device_sn == custom_profile.CLOUD_SERIAL and self._sensor_type in (
+            "Energy Total", "energyTotal", "Accumulated Load Power",
+        ):
+            return self.native_value is not None
+        return True
+
+    @property
     def native_value(self) -> str | float | None:
         """Return the state of the sensor."""
         device_payload = self._get_device_payload()
@@ -407,6 +445,13 @@ class DessMonitorSensor(CoordinatorEntity, SensorEntity):
         data_point, devcode = match
         value = self._extract_transformed_value(data_point, devcode)
         value = self._coerce_native_value(value)
+        # Convert energy readings from Wh to kWh.
+        if (
+            self.native_unit_of_measurement == UnitOfEnergy.KILO_WATT_HOUR
+            and data_point.get("unit") == "Wh"
+            and isinstance(value, float)
+        ):
+            return value / 1000.0
         # Keep the entity in VA even when cloud and local readings use different units.
         if (
             self.native_unit_of_measurement == UNITS["APPARENT_POWER"]
@@ -478,6 +523,25 @@ class DessMonitorSensor(CoordinatorEntity, SensorEntity):
         return "Unknown"
 
     def _coerce_numeric_value(self, value: Any) -> float | str | None:
+        if self._sensor_type == "Factory Default Settings Raw":
+            return value if isinstance(value, str) and value else None
+
+        if self._sensor_type in ("Allowed Charging Currents", "Allowed AC Charging Currents"):
+            return value if isinstance(value, str) and value else None
+
+        if self._sensor_type == "Battery Equalization Settings Raw":
+            return value if isinstance(value, str) and value else None
+
+        if self._sensor_type in LOCAL_PI30_FEATURES.values():
+            if isinstance(value, str):
+                return value if value else "None"
+            return None
+
+        if self._sensor_type == "Inverter Warning Status":
+            if isinstance(value, str) and len(value) == 36 and all(c in "01" for c in value):
+                return value
+            return None
+
         """Attempt to coerce sensor value into a float when possible."""
         if value in (None, ""):
             return value

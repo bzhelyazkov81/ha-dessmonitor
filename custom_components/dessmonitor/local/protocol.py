@@ -238,7 +238,7 @@ def build_p17_poll(command: str, *, escape_crc: bool = True) -> bytes:
 
 def build_pi30_poll(command: str) -> bytes:
     """Encode only the PI30 inquiries implemented by the read-only driver."""
-    if command not in {"QPI", "QID", "QVFW", "QPIRI", "QPIGS", "QMOD"}:
+    if command not in {"QPI", "QID", "QVFW", "QPIRI", "QPIGS", "QMOD", "QVFW2", "QPIGS2", "QFLAG", "QPIWS", "QDI", "QMCHGCR", "QMUCHGCR", "QBEQI", "QET", "QLT", "QED20261208", "QEM202612", "QEY2026", "QLD20261208", "QLM202612", "QLY2026"}:
         raise ProtocolError("unsupported PI30 read-only command")
     content = command.encode("ascii")
     return content + _encode_crc(content) + b"\r"
@@ -323,3 +323,22 @@ def _parse_q_response(frame: bytes) -> P17Response:
     if decoded == "NAK":
         return P17Response("N", "")
     return P17Response("D", decoded)
+
+
+PI30_WRITE_COMMANDS = frozenset({
+    "POP00",
+    "POP01",
+    "POP02",
+    "PCP00",
+    "PCP01",
+    "PCP02",
+    "PCP03",
+})
+
+
+def build_pi30_write(command: str) -> bytes:
+    """Encode an explicitly allowed PI30 setting command."""
+    if command not in PI30_WRITE_COMMANDS:
+        raise ProtocolError("unsupported PI30 write command")
+    content = command.encode("ascii")
+    return content + _encode_crc(content) + b"\r"

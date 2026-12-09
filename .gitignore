@@ -40,3 +40,13 @@ tools/cli/.dessmonitor_cli_config.json
 # Docker development config
 tools/docker/config/*
 !tools/docker/config/.gitkeep
+
+# EASUN custom installation profile
+dessmonitor_profiles.json
+
+# Local backups and diagnostics
+*.bak
+*.before_*
+*.patch
+*.tar.gz
+*.log

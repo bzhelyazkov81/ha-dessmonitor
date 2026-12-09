@@ -1,5 +1,14 @@
 # DessMonitor / ShineMonitor for Home Assistant
 
+## EASUN Custom Edition
+
+This is a custom fork based on upstream v2.5.0.
+
+See the [EASUN custom documentation](docs/EASUN_CUSTOM.md)
+for extended local telemetry, installation profiles,
+supported controls and hardware testing limitations.
+
+
 [![GitHub Release][releases-shield]][releases]
 [![GitHub Activity][commits-shield]][commits]
 [![License][license-shield]](LICENSE)

@@ -73,7 +73,7 @@ def parse_pi30_response(command: str, frame: bytes) -> dict[str, Any]:
         return {"PI": "30"}
     if command == "QPIGS":
         fields = data.split(" ")
-        if len(fields) not in (17, 21):
+        if len(fields) not in (17, 21, 24):
             raise ProtocolError("unsupported PI30 status field count")
         values = {
             title: _number(fields[index], maximum)
@@ -81,7 +81,7 @@ def parse_pi30_response(command: str, frame: bytes) -> dict[str, Any]:
         }
         if re.fullmatch(r"[01]{8}", fields[16]) is None:
             raise ProtocolError("invalid PI30 status flags")
-        if len(fields) == 21:
+        if len(fields) in (21, 24):
             _number(fields[17], 255)
             _number(fields[18], 255)
             values["PV Charge Power"] = _number(fields[19], 150_000)
@@ -108,9 +108,91 @@ def parse_pi30_response(command: str, frame: bytes) -> dict[str, Any]:
         if not 21 <= len(fields) <= 28:
             raise ProtocolError("unsupported PI30 ratings field count")
         return {
+            "rated_grid_voltage": _number(fields[0], 300),
+            "rated_grid_current": _number(fields[1], 1000),
+            "rated_output_voltage": _number(fields[2], 300),
+            "rated_output_frequency": _number(fields[3], 70),
+            "rated_output_current": _number(fields[4], 1000),
+            "rated_apparent_power": _number(fields[5], 150000),
+            "battery_recharge_voltage": _number(fields[8], 1000),
+            "battery_under_voltage": _number(fields[9], 1000),
+            "battery_bulk_voltage": _number(fields[10], 1000),
+            "battery_float_voltage": _number(fields[11], 1000),
+            "battery_type_code": int(fields[12]),
+            "ac_input_range_code": int(fields[15]),
             "rated_output_power": _number(fields[6], 150_000),
             "rated_battery_voltage": _number(fields[7], 1000),
+            "output_source_priority": int(fields[16]),
+            "charging_source_priority": int(fields[17]),
+            "maximum_charging_current": _number(fields[14], 1000),
+            "maximum_ac_charging_current": _number(fields[13], 1000),
         }
+    if command == "QPIGS2":
+        fields = data.split()
+        if len(fields) != 3:
+            raise ProtocolError("invalid QPIGS2 field count")
+        return {
+            "PV2 Charger Current": _number(fields[0], 1000),
+            "PV2 Voltage": _number(fields[1], 2000),
+            "PV2 Charger Power": _number(fields[2], 150000),
+        }
+    if command in ("QET", "QLT"):
+        raw = data.strip()
+        if not raw.isascii() or not raw.isdigit() or len(raw) > 12:
+            raise ProtocolError("invalid PI30 energy counter")
+        key = "energyTotal" if command == "QET" else "Accumulated Load Power"
+        return {key: int(raw) / 1000.0}
+    if command in ("QMCHGCR", "QMUCHGCR"):
+        fields = data.strip().split()
+        if not fields or len(fields) > 64:
+            raise ProtocolError("invalid charging current list")
+        if any(re.fullmatch(r"[0-9]{1,3}", field) is None for field in fields):
+            raise ProtocolError("invalid charging current value")
+        currents = [int(field) for field in fields]
+        key = (
+            "allowed_charging_currents"
+            if command == "QMCHGCR"
+            else "allowed_ac_charging_currents"
+        )
+        return {key: ", ".join(str(value) for value in currents)}
+    if command == "QDI":
+        raw = data.strip()
+        fields = raw.split()
+        if len(fields) != 26:
+            raise ProtocolError("invalid QDI field count")
+        if any(re.fullmatch(r"[0-9]+(?:\.[0-9]+)?", field) is None for field in fields):
+            raise ProtocolError("invalid QDI value")
+        return {"factory_default_settings": raw}
+    if command == "QBEQI":
+        raw = data.strip()
+        fields = raw.split()
+        if len(fields) != 10:
+            raise ProtocolError("invalid QBEQI field count")
+        if any(re.fullmatch(r"[0-9]+(?:\.[0-9]+)?", field) is None for field in fields):
+            raise ProtocolError("invalid QBEQI value")
+        return {"equalization_settings": raw}
+    if command == "QFLAG":
+        flags = data.strip()
+        match = re.fullmatch(r"E([a-z]*)D([a-z]*)", flags)
+        if match is None:
+            raise ProtocolError("invalid QFLAG response")
+        enabled, disabled = match.groups()
+        if len(set(enabled + disabled)) != len(enabled + disabled):
+            raise ProtocolError("duplicate QFLAG flags")
+        return {
+            "feature_flags": flags,
+            "features_enabled": enabled,
+            "features_disabled": disabled,
+        }
+    if command == "QPIWS":
+        bits = data.strip()
+        if re.fullmatch(r"[01]{36}", bits) is None:
+            raise ProtocolError("invalid QPIWS warning status")
+        return {"warning_status_bits": bits}
+    if command in ("QVFW2", "QDI"):
+        return {"raw_data": data}
+    if command in ("QED20261208", "QEM202612", "QEY2026", "QLD20261208", "QLM202612", "QLY2026"):
+        return {"raw_data": data}
     raise ProtocolError("unsupported PI30 read-only command")
 
 
@@ -127,12 +209,20 @@ async def query_pi30(
         "pi30", command, device_code, collector_address, device_address
     ) as attempt:
         raw = await send(payload, device_code, collector_address)
+        if command in ("QPIGS", "QPIRI"):
+            import logging
+            logging.getLogger(__name__).debug("%s RAW: %r | HEX: %s", command, raw, raw.hex())
         attempt.response_bytes = len(raw)
         if not raw:
             raise ProtocolError(
                 "collector returned an empty inverter response", reason="empty_response"
             )
-        return parse_pi30_response(command, raw)
+        try:
+            return parse_pi30_response(command, raw)
+        except ProtocolError as err:
+            import logging
+            logging.getLogger(__name__).error("PI30 PARSE ERROR: %s: %s", command, err)
+            raise
 
 
 async def discover_pi30(
@@ -200,3 +290,43 @@ async def discover_pi30(
         if not serial:
             break
     return DiscoveryResult(code, tuple(devices))
+
+
+async def write_pi30(
+    send: SendCommand,
+    device_code: int,
+    collector_address: int,
+    device_address: int,
+    command: str,
+) -> None:
+    """Send an allowed PI30 command and require a valid ACK."""
+    from .protocol import build_pi30_write
+    import logging
+
+    logger = logging.getLogger(__name__)
+    payload = build_pi30_write(command)
+
+    with record_query(
+        "pi30", command, device_code,
+        collector_address, device_address
+    ) as attempt:
+        raw = await send(
+            payload, device_code, collector_address
+        )
+        attempt.response_bytes = len(raw)
+
+        logger.debug(
+            "PI30 WRITE: %s | RESPONSE: %r",
+            command, raw
+        )
+
+        if not raw.startswith(b"(") or len(raw) > MAX_FRAME_SIZE:
+            raise ProtocolError("invalid PI30 write response")
+
+        response = parse_p17_response(raw)
+
+        if response.response_type == "N":
+            raise ProtocolError("PI30 write rejected: " + command)
+
+        if response.response_type != "A":
+            raise ProtocolError("PI30 write did not return ACK")

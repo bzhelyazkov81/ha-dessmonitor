@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from .. import custom_profile
+
 import asyncio
 import copy
 import logging
@@ -13,6 +15,9 @@ from homeassistant.core import HomeAssistant
 from .. import DessMonitorDataUpdateCoordinator
 from ..api import DessMonitorAPI
 from ..const import CONF_LOCAL_COLLECTOR_IP, CONF_LOCAL_COLLECTOR_IPS
+from ..const import LOCAL_PI30_SETTINGS
+from ..const import LOCAL_PI30_FEATURES
+from ..const import LOCAL_PI30_CHARGE_RANGES
 from ..device_support import map_sensor_title
 from .coordinator import DessMonitorLocalCoordinator
 
@@ -191,11 +196,39 @@ class DessMonitorHybridCoordinator(DessMonitorDataUpdateCoordinator):
         # directly and leave the existing cloud schedule untouched.
         self.async_update_listeners()
 
+    async def async_set_local_priority(
+        self, device_sn: str, key: str, value: int
+    ) -> None:
+        if device_sn != custom_profile.CLOUD_SERIAL:
+            raise ValueError("Unsupported inverter")
+
+        permitted = {
+            "charging_source_priority": (2, 3),
+            "output_source_priority": (0, 2),
+        }
+        if key not in permitted or value not in permitted[key]:
+            raise ValueError("Priority not enabled for local control")
+
+        routes = [
+            local for local in self.locals
+            if local.connected
+            and local.last_update_success
+            and custom_profile.LOCAL_SERIAL in (local.data or {})
+            and local.data[custom_profile.LOCAL_SERIAL].get(
+                "collector", {}
+            ).get("pn") == custom_profile.COLLECTOR_PN
+        ]
+
+        if len(routes) != 1:
+            raise ValueError("No unique local inverter route")
+
+        await routes[0].async_set_pi30_priority(key, value)
+
     def _current_local_data(self) -> dict[str, Any]:
         """Combine only healthy local snapshots without losing duplicate serials."""
         combined: dict[str, Any] = {}
         for local in self.locals:
-            if not local.last_update_success or not isinstance(local.data, dict):
+            if not local.connected or not local.last_update_success or not isinstance(local.data, dict):
                 continue
             for serial, payload in local.data.items():
                 key = serial
@@ -235,6 +268,39 @@ def merge_cloud_and_local(
     local_devices = local_data or {}
     matched_local: set[str] = set()
 
+    settings_titles = {
+        title for title, unit in LOCAL_PI30_SETTINGS.values()
+    }
+    settings_titles.update({
+        "Inverter Warning Status",
+        "Inverter Warning Bits Active",
+    })
+    settings_titles.update(LOCAL_PI30_FEATURES.values())
+    settings_titles.add("Battery Equalization Settings Raw")
+    settings_titles.update(
+        title for title, command in LOCAL_PI30_CHARGE_RANGES.values()
+    )
+    settings_titles.add("Factory Default Settings Raw")
+    settings_payload = merged.get(custom_profile.CLOUD_SERIAL)
+    if settings_payload is not None:
+        settings_payload["data"] = [
+            point for point in settings_payload.get("data", [])
+            if point.get("title") not in settings_titles
+        ]
+
+    energy_payload = merged.get(custom_profile.CLOUD_SERIAL)
+    if energy_payload is not None:
+        energy_payload["data"] = [
+            point for point in energy_payload.get("data", [])
+            if point.get("title") not in (
+                "Total generation",
+                "Energy Total",
+                "energyTotal",
+                "Accumulated Load Power",
+                "Accumulated Load Energy",
+            )
+        ]
+
     if local_available:
         for cloud_serial, cloud_payload in merged.items():
             local_match = _find_local_match(
@@ -247,6 +313,9 @@ def merge_cloud_and_local(
                 continue
             local_serial, local_payload = local_match
             matched_local.add(local_serial)
+            cloud_payload["local_settings"] = copy.deepcopy(
+                local_payload.get("local_settings", {})
+            )
             cloud_payload["data"] = _merge_data_points(
                 cloud_payload.get("data", []),
                 local_payload.get("data", []),
@@ -259,6 +328,21 @@ def merge_cloud_and_local(
                 cloud_payload.get("data", []), cloud_source
             )
 
+    if energy_payload is not None:
+        points = energy_payload.get("data", [])
+        total = next(
+            (p.get("val") for p in points
+             if p.get("title") == "energyTotal"),
+            None,
+        )
+        points.append({
+            "title": "Energy Total",
+            "val": total,
+            "unit": "kWh",
+        })
+    for serial, payload in merged.items():
+        if serial == custom_profile.CLOUD_SERIAL:
+            _LOGGER.debug("HYBRID ENERGY devcode=%s points=%r", payload.get("device", {}).get("devcode"), [p for p in payload.get("data", []) if "energy" in str(p.get("title", "")).lower() or "generation" in str(p.get("title", "")).lower() or p.get("title") in ("outpower", "Accumulated Load Power")])
     return merged
 
 
@@ -275,9 +359,12 @@ def _find_local_match(
     cloud_collector = str(cloud_payload.get("collector", {}).get("pn", ""))
     cloud_address = cloud_payload.get("device", {}).get("devaddr")
     for local_serial, local_payload in local_devices.items():
+        _LOGGER.debug("MATCH DEBUG: cloud_sn=%s cloud_pn=%s cloud_addr=%r local_sn=%s local_pn=%s local_addr=%r verified=%r", cloud_serial, cloud_collector, cloud_address, local_serial, local_payload.get("collector", {}).get("pn"), local_payload.get("device", {}).get("devaddr"), local_payload.get("device", {}).get("local_address_verified"))
         if local_serial in already_matched:
             continue
         local_collector = str(local_payload.get("collector", {}).get("pn", ""))
+        if (cloud_serial == custom_profile.CLOUD_SERIAL and local_serial == custom_profile.LOCAL_SERIAL and cloud_collector == local_collector == custom_profile.COLLECTOR_PN and cloud_address == local_payload.get("device", {}).get("devaddr") == 1):
+            return local_serial, local_payload
         if local_payload.get("device", {}).get("local_address_verified") is False:
             continue
         local_address = local_payload.get("device", {}).get("devaddr")

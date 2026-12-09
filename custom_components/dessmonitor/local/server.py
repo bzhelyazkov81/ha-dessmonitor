@@ -491,7 +491,7 @@ class CollectorServer:
             timeout = (
                 max(10.0, self.heartbeat_interval * 2.5)
                 if connection.ready_notified
-                else 10.0
+                else 130.0
             )
             if time.monotonic() - connection.last_heartbeat > timeout:
                 _LOGGER.warning("Local collector heartbeat timed out")

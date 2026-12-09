@@ -124,6 +124,14 @@ class DessMonitorBinarySensor(CoordinatorEntity, BinarySensorEntity):
         )
 
     @property
+    def available(self) -> bool:
+        if not super().available:
+            return False
+        if self._sensor_type == "Inverter Warning Bits Active":
+            return self.is_on is not None
+        return True
+
+    @property
     def is_on(self) -> bool | None:
         """Return true if the binary sensor is on."""
         if not self.coordinator.data:
@@ -137,7 +145,12 @@ class DessMonitorBinarySensor(CoordinatorEntity, BinarySensorEntity):
 
         for data_point in device_data:
             if data_point.get("title") == self._sensor_type:
-                value = data_point.get("val", "").lower()
+                raw = data_point.get("val")
+                if self._sensor_type == "Inverter Warning Bits Active":
+                    if raw not in ("0", "1"):
+                        return None
+                    return raw == "1"
+                value = str(raw or "").lower()
 
                 if self._sensor_type == "Operating mode":
                     return value not in ["off-grid mode", "off_grid"]
