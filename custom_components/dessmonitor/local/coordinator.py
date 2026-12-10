@@ -2,17 +2,17 @@
 
 from __future__ import annotations
 
-from .. import custom_profile
-
 import asyncio
 import contextlib
 import logging
+import time
 from datetime import datetime, timezone
 from typing import Any
 
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
+from .. import custom_profile
 from ..const import (
     CONF_LOCAL_COLLECTOR_IP,
     CONF_LOCAL_DEVICE_ADDRESS,
@@ -28,17 +28,16 @@ from ..const import (
     DEFAULT_LOCAL_TCP_PORT,
     DEFAULT_LOCAL_UDP_PORT,
     DOMAIN,
+    LOCAL_PI30_CHARGE_RANGES,
+    LOCAL_PI30_FEATURES,
+    LOCAL_PI30_SETTINGS,
     SENSOR_TYPES,
 )
 from .announcer import CollectorAnnouncer
 from .discovery import inverter_addresses
 from .drivers import LocalDevice, ReadOnlyLocalDriver, discover_supported_devices
-from .protocol import ProtocolError
 from .pi30 import query_pi30, write_pi30
-from ..const import LOCAL_PI30_SETTINGS
-from ..const import LOCAL_PI30_FEATURES
-from ..const import LOCAL_PI30_CHARGE_RANGES
-import time
+from .protocol import ProtocolError
 from .server import CollectorIdentity, CollectorServer
 
 _LOGGER = logging.getLogger(__name__)
@@ -252,9 +251,7 @@ class DessMonitorLocalCoordinator(DataUpdateCoordinator):
         self._polled_serials = polled_serials
         return bool(polled_serials)
 
-    async def async_set_pi30_priority(
-        self, key: str, value: int
-    ) -> None:
+    async def async_set_pi30_priority(self, key: str, value: int) -> None:
         """Write and verify a priority on the pinned inverter."""
         allowed = {
             "output_source_priority": ("POP", (0, 1, 2)),
@@ -295,16 +292,12 @@ class DessMonitorLocalCoordinator(DataUpdateCoordinator):
                 device.device_address,
             )
 
-            identity = await query_pi30(
-                self._send_command, *route, "QID"
-            )
+            identity = await query_pi30(self._send_command, *route, "QID")
 
             if identity.get("ID") != custom_profile.LOCAL_SERIAL:
                 raise ProtocolError("Physical inverter serial mismatch")
 
-            before = await query_pi30(
-                self._send_command, *route, "QPIRI"
-            )
+            before = await query_pi30(self._send_command, *route, "QPIRI")
 
             if before.get(key) not in valid_values:
                 raise ProtocolError("Invalid current priority")
@@ -322,32 +315,21 @@ class DessMonitorLocalCoordinator(DataUpdateCoordinator):
             self.async_set_updated_data(self._coordinator_data())
 
             try:
-                await write_pi30(
-                    self._send_command, *route, command
-                )
+                await write_pi30(self._send_command, *route, command)
 
                 await asyncio.sleep(1)
 
-                settings = await query_pi30(
-                    self._send_command, *route, "QPIRI"
-                )
+                settings = await query_pi30(self._send_command, *route, "QPIRI")
 
                 device.metadata.update(settings)
                 device.metadata["settings_updated_at"] = time.time()
 
                 if settings.get(key) != value:
-                    raise ProtocolError(
-                        "PI30 write verification mismatch"
-                    )
+                    raise ProtocolError("PI30 write verification mismatch")
 
-                _LOGGER.info(
-                    "PI30 WRITE VERIFIED: %s = %s",
-                    key, value
-                )
+                _LOGGER.info("PI30 WRITE VERIFIED: %s = %s", key, value)
             finally:
-                self.async_set_updated_data(
-                    self._coordinator_data()
-                )
+                self.async_set_updated_data(self._coordinator_data())
 
     async def _send_command(
         self, payload: bytes, device_code: int, device_address: int
@@ -373,9 +355,7 @@ class DessMonitorLocalCoordinator(DataUpdateCoordinator):
                     ("QET", "energyTotal"),
                     ("QLT", "Accumulated Load Power"),
                 ):
-                    age = time.time() - device.metadata.get(
-                        command + "_updated_at", 0
-                    )
+                    age = time.time() - device.metadata.get(command + "_updated_at", 0)
                     if not 0 <= age <= 180:
                         device.values.pop(key, None)
             points = [
@@ -395,41 +375,45 @@ class DessMonitorLocalCoordinator(DataUpdateCoordinator):
                     value = None
                     if 0 <= settings_age <= 90:
                         value = device.metadata.get(key)
-                    points.append({
-                        "title": title,
-                        "val": value,
-                        "unit": unit,
-                    })
+                    points.append(
+                        {
+                            "title": title,
+                            "val": value,
+                            "unit": unit,
+                        }
+                    )
             if device.serial == custom_profile.LOCAL_SERIAL:
-                warning_age = time.time() - device.metadata.get(
-                    "QPIWS_updated_at", 0
-                )
+                warning_age = time.time() - device.metadata.get("QPIWS_updated_at", 0)
                 bits = None
                 if 0 <= warning_age <= 30:
                     bits = device.metadata.get("warning_status_bits")
-                points.append({
-                    "title": "Inverter Warning Status",
-                    "val": bits,
-                    "unit": "",
-                })
-                points.append({
-                    "title": "Inverter Warning Bits Active",
-                    "val": None if bits is None else "1" if "1" in bits else "0",
-                    "unit": "",
-                })
-            if device.serial == custom_profile.LOCAL_SERIAL:
-                feature_age = time.time() - device.metadata.get(
-                    "QFLAG_updated_at", 0
+                points.append(
+                    {
+                        "title": "Inverter Warning Status",
+                        "val": bits,
+                        "unit": "",
+                    }
                 )
+                points.append(
+                    {
+                        "title": "Inverter Warning Bits Active",
+                        "val": None if bits is None else "1" if "1" in bits else "0",
+                        "unit": "",
+                    }
+                )
+            if device.serial == custom_profile.LOCAL_SERIAL:
+                feature_age = time.time() - device.metadata.get("QFLAG_updated_at", 0)
                 for key, title in LOCAL_PI30_FEATURES.items():
                     value = None
                     if 0 <= feature_age <= 180:
                         value = device.metadata.get(key)
-                    points.append({
-                        "title": title,
-                        "val": value,
-                        "unit": None,
-                    })
+                    points.append(
+                        {
+                            "title": title,
+                            "val": value,
+                            "unit": None,
+                        }
+                    )
             if device.serial == custom_profile.LOCAL_SERIAL:
                 equalization_age = time.time() - device.metadata.get(
                     "QBEQI_updated_at", 0
@@ -437,36 +421,38 @@ class DessMonitorLocalCoordinator(DataUpdateCoordinator):
                 equalization = None
                 if 0 <= equalization_age <= 360:
                     equalization = device.metadata.get("equalization_settings")
-                points.append({
-                    "title": "Battery Equalization Settings Raw",
-                    "val": equalization,
-                    "unit": None,
-                })
+                points.append(
+                    {
+                        "title": "Battery Equalization Settings Raw",
+                        "val": equalization,
+                        "unit": None,
+                    }
+                )
             if device.serial == custom_profile.LOCAL_SERIAL:
                 for key, (title, command) in LOCAL_PI30_CHARGE_RANGES.items():
-                    age = time.time() - device.metadata.get(
-                        command + "_updated_at", 0
-                    )
+                    age = time.time() - device.metadata.get(command + "_updated_at", 0)
                     value = None
                     if 0 <= age <= 900:
                         value = device.metadata.get(key)
-                    points.append({
-                        "title": title,
-                        "val": value,
-                        "unit": None,
-                    })
+                    points.append(
+                        {
+                            "title": title,
+                            "val": value,
+                            "unit": None,
+                        }
+                    )
             if device.serial == custom_profile.LOCAL_SERIAL:
-                factory_age = time.time() - device.metadata.get(
-                    "QDI_updated_at", 0
-                )
+                factory_age = time.time() - device.metadata.get("QDI_updated_at", 0)
                 factory_settings = None
                 if 0 <= factory_age <= 1800:
                     factory_settings = device.metadata.get("factory_default_settings")
-                points.append({
-                    "title": "Factory Default Settings Raw",
-                    "val": factory_settings,
-                    "unit": None,
-                })
+                points.append(
+                    {
+                        "title": "Factory Default Settings Raw",
+                        "val": factory_settings,
+                        "unit": None,
+                    }
+                )
             points.append({"title": "Timestamp", "val": timestamp, "unit": ""})
             points.append({"title": "Data Source", "val": "Local", "unit": ""})
             result[device.serial] = {
@@ -516,8 +502,6 @@ class DessMonitorLocalCoordinator(DataUpdateCoordinator):
                 },
             }
         return result
-
-
 
 
 def _is_supported_sensor_title(title: str) -> bool:

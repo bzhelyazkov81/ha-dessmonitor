@@ -7,15 +7,13 @@ families can therefore be added without duplicating network or HA logic.
 
 from __future__ import annotations
 
-from .. import custom_profile
-
-import time
-
 import logging
+import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
+from .. import custom_profile
 from .diagnostics import ProbeDiagnostics, failure_reason
 from .discovery import DiscoveryError, discover_p17, query_p17
 from .pi30 import discover_pi30, query_pi30
@@ -229,7 +227,6 @@ class SmgModbusDriver:
         )
 
 
-
 class Pi30Driver:
     """Read-only standard PI30 driver; never selected from a cloud family hint."""
 
@@ -378,14 +375,15 @@ class Pi30Driver:
             values["PV1 Charger Power"] = values["PV Charge Power"]
             try:
                 pv2 = await query_pi30(
-                    send, device.transport_device_code,
-                    device.collector_address, device.device_address,
+                    send,
+                    device.transport_device_code,
+                    device.collector_address,
+                    device.device_address,
                     "QPIGS2",
                 )
                 values.update(pv2)
                 values["PV Total Charger Power"] = (
-                    values["PV1 Charger Power"] +
-                    values["PV2 Charger Power"]
+                    values["PV1 Charger Power"] + values["PV2 Charger Power"]
                 )
                 values["outpower"] = values["PV Total Charger Power"] / 1000.0
             except (TimeoutError, ProtocolError) as err:
@@ -395,8 +393,10 @@ class Pi30Driver:
                 for command in ("QET", "QLT"):
                     try:
                         result = await query_pi30(
-                            send, device.transport_device_code,
-                            device.collector_address, device.device_address,
+                            send,
+                            device.transport_device_code,
+                            device.collector_address,
+                            device.device_address,
                             command,
                         )
                         device.metadata.update(result)
@@ -404,7 +404,10 @@ class Pi30Driver:
                         _LOGGER.debug("LOCAL ENERGY %s: %r", command, result)
                     except (TimeoutError, ProtocolError) as err:
                         _LOGGER.warning("ENERGY READ ERROR %s: %s", command, err)
-            for command, key in (("QET", "energyTotal"), ("QLT", "Accumulated Load Power")):
+            for command, key in (
+                ("QET", "energyTotal"),
+                ("QLT", "Accumulated Load Power"),
+            ):
                 age = time.time() - device.metadata.get(command + "_updated_at", 0)
                 if key in device.metadata and 0 <= age <= 180:
                     values[key] = device.metadata[key]

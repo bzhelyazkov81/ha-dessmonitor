@@ -2,12 +2,10 @@
 
 from __future__ import annotations
 
-from . import custom_profile
-
 import logging
 import math
-import time
 import re
+import time
 from typing import Any, cast
 
 from homeassistant.components.number import NumberEntity, NumberMode
@@ -17,7 +15,7 @@ from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from . import DessMonitorDataUpdateCoordinator
+from . import DessMonitorDataUpdateCoordinator, custom_profile
 from .const import DOMAIN
 from .device_support.device_registry import map_control_field
 from .entity_loader import async_setup_dynamic_entities
@@ -98,10 +96,11 @@ async def _async_build_number_entities(
             for key in LOCAL_READ_NUMBERS:
                 entity_key = f"{device_sn}:{key}"
                 if entity_key not in known_entities:
-                    entities.append(LocalReadNumber(
-                        coordinator, device_sn, device_meta,
-                        collector_meta, key
-                    ))
+                    entities.append(
+                        LocalReadNumber(
+                            coordinator, device_sn, device_meta, collector_meta, key
+                        )
+                    )
                     known_entities.add(entity_key)
 
         try:
@@ -320,6 +319,7 @@ class DessMonitorNumber(CoordinatorEntity, NumberEntity):
             _LOGGER.error("Failed to set value for %s: %s", self._attr_unique_id, err)
             raise
 
+
 # Restore original numeric controls from local QPIRI.
 LOCAL_READ_NUMBERS = {
     "battery_cut_off_voltage": "battery_under_voltage",
@@ -330,8 +330,7 @@ LOCAL_READ_NUMBERS = {
 
 class LocalReadNumber(CoordinatorEntity, NumberEntity):
 
-    def __init__(self, coordinator, device_sn,
-                 device_meta, collector_meta, key):
+    def __init__(self, coordinator, device_sn, device_meta, collector_meta, key):
         super().__init__(coordinator)
         self._device_sn = device_sn
         self._key = key
@@ -340,7 +339,8 @@ class LocalReadNumber(CoordinatorEntity, NumberEntity):
         self._attr_unique_id = f"{device_sn}_{key}"
         self._attr_name = (
             device_meta.get("alias", "DessMonitor")
-            + " " + key.replace("_", " ").title()
+            + " "
+            + key.replace("_", " ").title()
         )
         self._attr_native_unit_of_measurement = "V"
         self._attr_native_min_value = 0.0
@@ -354,15 +354,15 @@ class LocalReadNumber(CoordinatorEntity, NumberEntity):
 
     @property
     def _settings(self):
-        return (self.coordinator.data or {}).get(
-            self._device_sn, {}
-        ).get("local_settings", {})
+        return (
+            (self.coordinator.data or {})
+            .get(self._device_sn, {})
+            .get("local_settings", {})
+        )
 
     @property
     def available(self):
-        age = time.time() - self._settings.get(
-            "settings_updated_at", 0
-        )
+        age = time.time() - self._settings.get("settings_updated_at", 0)
         value = self._settings.get(self._field)
         return (
             super().available
@@ -383,12 +383,8 @@ class LocalReadNumber(CoordinatorEntity, NumberEntity):
         return {
             "data_source": "Local PI30",
             "write_enabled": False,
-            "settings_updated_at": self._settings.get(
-                "settings_updated_at"
-            ),
+            "settings_updated_at": self._settings.get("settings_updated_at"),
         }
 
     async def async_set_native_value(self, value):
-        raise ValueError(
-            "Local voltage setting is currently read-only"
-        )
+        raise ValueError("Local voltage setting is currently read-only")

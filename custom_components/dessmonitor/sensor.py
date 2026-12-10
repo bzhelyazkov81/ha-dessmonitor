@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from . import custom_profile
-
 import logging
 from typing import Any, cast
 
@@ -27,11 +25,15 @@ from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from . import DessMonitorDataUpdateCoordinator
-from .const import DOMAIN, SENSOR_TYPES, UNITS
-from .const import LOCAL_PI30_SETTINGS
-from .const import LOCAL_PI30_FEATURES
-from .const import LOCAL_PI30_CHARGE_RANGES
+from . import DessMonitorDataUpdateCoordinator, custom_profile
+from .const import (
+    DOMAIN,
+    LOCAL_PI30_CHARGE_RANGES,
+    LOCAL_PI30_FEATURES,
+    LOCAL_PI30_SETTINGS,
+    SENSOR_TYPES,
+    UNITS,
+)
 from .device_support import (
     apply_devcode_transformations,
     get_all_charger_priorities,
@@ -53,9 +55,7 @@ ENUM_SENSOR_TITLES = {
 }
 
 
-LOCAL_PI30_SENSOR_TITLES = {
-    title for title, unit in LOCAL_PI30_SETTINGS.values()
-}
+LOCAL_PI30_SENSOR_TITLES = {title for title, unit in LOCAL_PI30_SETTINGS.values()}
 
 LOCAL_PI30_SENSOR_TITLES.add("Inverter Warning Status")
 
@@ -426,7 +426,9 @@ class DessMonitorSensor(CoordinatorEntity, SensorEntity):
         ):
             return self.native_value is not None
         if self._device_sn == custom_profile.CLOUD_SERIAL and self._sensor_type in (
-            "Energy Total", "energyTotal", "Accumulated Load Power",
+            "Energy Total",
+            "energyTotal",
+            "Accumulated Load Power",
         ):
             return self.native_value is not None
         return True
@@ -526,7 +528,10 @@ class DessMonitorSensor(CoordinatorEntity, SensorEntity):
         if self._sensor_type == "Factory Default Settings Raw":
             return value if isinstance(value, str) and value else None
 
-        if self._sensor_type in ("Allowed Charging Currents", "Allowed AC Charging Currents"):
+        if self._sensor_type in (
+            "Allowed Charging Currents",
+            "Allowed AC Charging Currents",
+        ):
             return value if isinstance(value, str) and value else None
 
         if self._sensor_type == "Battery Equalization Settings Raw":
@@ -538,7 +543,11 @@ class DessMonitorSensor(CoordinatorEntity, SensorEntity):
             return None
 
         if self._sensor_type == "Inverter Warning Status":
-            if isinstance(value, str) and len(value) == 36 and all(c in "01" for c in value):
+            if (
+                isinstance(value, str)
+                and len(value) == 36
+                and all(c in "01" for c in value)
+            ):
                 return value
             return None
 

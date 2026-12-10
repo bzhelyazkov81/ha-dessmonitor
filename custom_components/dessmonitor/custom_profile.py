@@ -1,4 +1,5 @@
 """Optional installation-specific EASUN identity, loaded once per HA process."""
+
 from __future__ import annotations
 
 import json
@@ -28,7 +29,10 @@ def load_profile(path: str) -> CustomProfile:
     keys = ("cloud_serial", "local_serial", "collector_pn")
     if not isinstance(raw, dict) or set(raw) != set(keys):
         raise ValueError("Invalid DessMonitor custom profile keys")
-    if any(not isinstance(raw[k], str) or not raw[k] or raw[k] != raw[k].strip() for k in keys):
+    if any(
+        not isinstance(raw[k], str) or not raw[k] or raw[k] != raw[k].strip()
+        for k in keys
+    ):
         raise ValueError("Invalid DessMonitor custom profile identity")
     return CustomProfile(**raw)
 

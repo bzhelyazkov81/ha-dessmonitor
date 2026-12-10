@@ -191,7 +191,14 @@ def parse_pi30_response(command: str, frame: bytes) -> dict[str, Any]:
         return {"warning_status_bits": bits}
     if command in ("QVFW2", "QDI"):
         return {"raw_data": data}
-    if command in ("QED20261208", "QEM202612", "QEY2026", "QLD20261208", "QLM202612", "QLY2026"):
+    if command in (
+        "QED20261208",
+        "QEM202612",
+        "QEY2026",
+        "QLD20261208",
+        "QLM202612",
+        "QLY2026",
+    ):
         return {"raw_data": data}
     raise ProtocolError("unsupported PI30 read-only command")
 
@@ -211,7 +218,10 @@ async def query_pi30(
         raw = await send(payload, device_code, collector_address)
         if command in ("QPIGS", "QPIRI"):
             import logging
-            logging.getLogger(__name__).debug("%s RAW: %r | HEX: %s", command, raw, raw.hex())
+
+            logging.getLogger(__name__).debug(
+                "%s RAW: %r | HEX: %s", command, raw, raw.hex()
+            )
         attempt.response_bytes = len(raw)
         if not raw:
             raise ProtocolError(
@@ -221,6 +231,7 @@ async def query_pi30(
             return parse_pi30_response(command, raw)
         except ProtocolError as err:
             import logging
+
             logging.getLogger(__name__).error("PI30 PARSE ERROR: %s: %s", command, err)
             raise
 
@@ -300,25 +311,20 @@ async def write_pi30(
     command: str,
 ) -> None:
     """Send an allowed PI30 command and require a valid ACK."""
-    from .protocol import build_pi30_write
     import logging
+
+    from .protocol import build_pi30_write
 
     logger = logging.getLogger(__name__)
     payload = build_pi30_write(command)
 
     with record_query(
-        "pi30", command, device_code,
-        collector_address, device_address
+        "pi30", command, device_code, collector_address, device_address
     ) as attempt:
-        raw = await send(
-            payload, device_code, collector_address
-        )
+        raw = await send(payload, device_code, collector_address)
         attempt.response_bytes = len(raw)
 
-        logger.debug(
-            "PI30 WRITE: %s | RESPONSE: %r",
-            command, raw
-        )
+        logger.debug("PI30 WRITE: %s | RESPONSE: %r", command, raw)
 
         if not raw.startswith(b"(") or len(raw) > MAX_FRAME_SIZE:
             raise ProtocolError("invalid PI30 write response")

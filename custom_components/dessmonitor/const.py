@@ -856,12 +856,8 @@ SENSOR_TYPES["Battery Equalization Settings Raw"] = {
 
 # Local PI30 allowed charging currents
 LOCAL_PI30_CHARGE_RANGES = {
-    "allowed_charging_currents": (
-        "Allowed Charging Currents", "QMCHGCR"
-    ),
-    "allowed_ac_charging_currents": (
-        "Allowed AC Charging Currents", "QMUCHGCR"
-    ),
+    "allowed_charging_currents": ("Allowed Charging Currents", "QMCHGCR"),
+    "allowed_ac_charging_currents": ("Allowed AC Charging Currents", "QMUCHGCR"),
 }
 
 for _key, (_name, _command) in LOCAL_PI30_CHARGE_RANGES.items():
