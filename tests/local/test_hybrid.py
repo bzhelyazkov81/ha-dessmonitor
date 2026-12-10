@@ -163,9 +163,16 @@ def _hybrid_coordinator(hass: HomeAssistant) -> DessMonitorHybridCoordinator:
     )
 
 
-async def test_cloud_outage_keeps_healthy_local_data(hass: HomeAssistant) -> None:
+async def test_cloud_outage_keeps_healthy_local_data(
+    hass: HomeAssistant, monkeypatch
+) -> None:
     """A cloud failure never makes fresh local telemetry unavailable."""
     coordinator = _hybrid_coordinator(hass)
+    monkeypatch.setattr(
+        type(coordinator.local),
+        "connected",
+        property(lambda self: True),
+    )
     coordinator._cached_cloud_data = _cloud_payload()
     coordinator.local.async_set_updated_data(_local_payload())
     try:
@@ -186,9 +193,15 @@ async def test_cloud_outage_keeps_healthy_local_data(hass: HomeAssistant) -> Non
 
 async def test_local_data_arriving_during_cloud_timeout_is_used(
     hass: HomeAssistant,
+    monkeypatch,
 ) -> None:
     """A slow failed API request cannot hide a collector that connected meanwhile."""
     coordinator = _hybrid_coordinator(hass)
+    monkeypatch.setattr(
+        type(coordinator.local),
+        "connected",
+        property(lambda self: True),
+    )
     coordinator._cached_cloud_data = _cloud_payload()
 
     async def _cloud_failure_after_local_arrives(*_args: object) -> dict:
@@ -234,9 +247,15 @@ async def test_both_outages_keep_last_cloud_snapshot(hass: HomeAssistant) -> Non
 
 async def test_cloud_outage_marks_each_unmatched_device_as_cached(
     hass: HomeAssistant,
+    monkeypatch,
 ) -> None:
     """A healthy local route cannot make another device's stale API data look live."""
     coordinator = _hybrid_coordinator(hass)
+    monkeypatch.setattr(
+        type(coordinator.local),
+        "connected",
+        property(lambda self: True),
+    )
     cloud = _cloud_payload()
     cloud["SECOND-CLOUD-SERIAL"] = {
         "collector": {"pn": "COLLECTOR-2"},
@@ -277,9 +296,15 @@ async def test_hybrid_shutdown_is_idempotent(hass: HomeAssistant) -> None:
 
 async def test_hybrid_coalesces_simultaneous_collector_pushes(
     hass: HomeAssistant,
+    monkeypatch,
 ) -> None:
     """Local pushes coalesce without postponing the cloud refresh timer."""
     coordinator = _hybrid_coordinator(hass)
+    monkeypatch.setattr(
+        type(coordinator.local),
+        "connected",
+        property(lambda self: True),
+    )
     coordinator._initial_refresh_completed = True
     coordinator._cached_cloud_data = _cloud_payload()
     coordinator.local.async_set_updated_data(_local_payload())
@@ -346,3 +371,21 @@ def test_hybrid_coordinator_is_attached_to_config_entry(
         config_entry=entry,
     )
     assert coordinator.config_entry is entry
+
+
+async def test_disconnected_local_snapshot_is_not_used(
+    hass: HomeAssistant, monkeypatch
+) -> None:
+    """Disconnected collectors must not expose stale local telemetry."""
+    coordinator = _hybrid_coordinator(hass)
+    monkeypatch.setattr(
+        type(coordinator.local),
+        "connected",
+        property(lambda self: False),
+    )
+    try:
+        coordinator.local.async_set_updated_data(_local_payload())
+        assert coordinator.local.last_update_success
+        assert coordinator._current_local_data() == {}
+    finally:
+        await coordinator.async_shutdown()

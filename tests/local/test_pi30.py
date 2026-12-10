@@ -134,7 +134,7 @@ def test_malformed_frames_are_rejected(frame) -> None:
         parse_pi30_response("QPI", frame)
 
 
-@pytest.mark.parametrize("count", [0, 16, 18, 20, 22, 24, 28])
+@pytest.mark.parametrize("count", [0, 16, 18, 20, 22, 28])
 def test_unknown_status_layouts_are_rejected(count) -> None:
     fields = (STATUS.split() + ["0"] * 7)[:count]
     with pytest.raises(
@@ -258,3 +258,54 @@ async def test_optional_mode_failure_preserves_valid_status(response) -> None:
     values = await Pi30Driver().poll(send, _device(), cycle=1)
     assert values["Battery Voltage"] == 12.8
     assert "Operating mode" not in values
+
+
+EASUN_STATUS_24 = (
+    "232.5 50.0 230.2 50.0 01795 01702 017 360 "
+    "52.00 000 053 0030 02.1 113.4 00.00 00023 "
+    "00010110 00 00 00241 010 0 00 0000"
+)
+
+
+def test_easun_24_field_status() -> None:
+    """Decode a captured EASUN 11 kW status response."""
+    fields = EASUN_STATUS_24.split()
+    assert len(fields) == 24
+
+    values = parse_pi30_response("QPIGS", wire(b"(" + EASUN_STATUS_24.encode()))
+
+    assert values["Grid Voltage"] == 232.5
+    assert values["Grid Frequency"] == 50.0
+    assert values["Output Voltage"] == 230.2
+    assert values["Output Apparent Power"] == 1795
+    assert values["Output Active Power"] == 1702
+    assert values["Battery Voltage"] == 52.0
+    assert values["State of Charge"] == 53
+    assert values["Battery Charging Current"] == 0
+    assert values["Battery Discharge Current"] == 23
+    assert values["PV Charging Current"] == 2.1
+    assert values["PV Voltage"] == 113.4
+    assert values["PV Charge Power"] == 241
+
+
+@pytest.mark.parametrize(
+    "index,value",
+    [
+        (21, "X"),
+        (21, "00"),
+        (22, "X0"),
+        (22, "0"),
+        (22, "000"),
+        (23, "XXXX"),
+        (23, "0"),
+        (23, "00000"),
+        (23, "-001"),
+    ],
+)
+def test_invalid_easun_status_extension(index, value) -> None:
+    """Malformed extended status must not become telemetry."""
+    fields = EASUN_STATUS_24.split()
+    fields[index] = value
+
+    with pytest.raises(ProtocolError, match="invalid PI30 24-field status extension"):
+        parse_pi30_response("QPIGS", wire(b"(" + " ".join(fields).encode()))

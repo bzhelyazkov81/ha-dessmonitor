@@ -1,4 +1,4 @@
-"""Read-only PI30 identification and standard 17/21-field status decoding."""
+"""PI30 identification and 17/21/24-field status decoding."""
 
 from __future__ import annotations
 
@@ -87,6 +87,14 @@ def parse_pi30_response(command: str, frame: bytes) -> dict[str, Any]:
             values["PV Charge Power"] = _number(fields[19], 150_000)
             if re.fullmatch(r"[01]{3}", fields[20]) is None:
                 raise ProtocolError("invalid PI30 extended status flags")
+        if len(fields) == 24:
+            for index, pattern in (
+                (21, r"[0-9]"),
+                (22, r"[0-9]{2}"),
+                (23, r"[0-9]{4}"),
+            ):
+                if re.fullmatch(pattern, fields[index]) is None:
+                    raise ProtocolError("invalid PI30 24-field status extension")
         # The bus and SCC battery readings have no canonical sensor here.
         values.pop("BUS Voltage")
         values.pop("Battery Voltage from SCC")
