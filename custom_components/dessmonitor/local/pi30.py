@@ -199,15 +199,6 @@ def parse_pi30_response(command: str, frame: bytes) -> dict[str, Any]:
         return {"warning_status_bits": bits}
     if command in ("QVFW2", "QDI"):
         return {"raw_data": data}
-    if command in (
-        "QED20261208",
-        "QEM202612",
-        "QEY2026",
-        "QLD20261208",
-        "QLM202612",
-        "QLY2026",
-    ):
-        return {"raw_data": data}
     raise ProtocolError("unsupported PI30 read-only command")
 
 

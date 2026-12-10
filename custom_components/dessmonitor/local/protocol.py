@@ -255,12 +255,6 @@ def build_pi30_poll(command: str) -> bytes:
         "QBEQI",
         "QET",
         "QLT",
-        "QED20261208",
-        "QEM202612",
-        "QEY2026",
-        "QLD20261208",
-        "QLM202612",
-        "QLY2026",
     }:
         raise ProtocolError("unsupported PI30 read-only command")
     content = command.encode("ascii")
