@@ -16,7 +16,8 @@ from pathlib import Path
 from types import ModuleType
 from typing import Any
 
-_PACKAGE_NAME = "_dessmonitor_local_probe"
+_ROOT_PACKAGE = "_dessmonitor_probe"
+_PACKAGE_NAME = f"{_ROOT_PACKAGE}.local"
 _LOGGER = logging.getLogger(__name__)
 _LOCAL_SOURCE = (
     Path(__file__).resolve().parents[2] / "custom_components" / "dessmonitor" / "local"
@@ -25,6 +26,12 @@ _LOCAL_SOURCE = (
 
 def _load_local_module(name: str) -> ModuleType:
     """Load the integration's pure protocol package without importing HA."""
+    if _ROOT_PACKAGE not in sys.modules:
+        root = ModuleType(_ROOT_PACKAGE)
+        root.__path__ = [str(_LOCAL_SOURCE.parent)]
+        root.__package__ = _ROOT_PACKAGE
+        sys.modules[_ROOT_PACKAGE] = root
+
     if _PACKAGE_NAME not in sys.modules:
         spec = importlib.util.spec_from_file_location(
             _PACKAGE_NAME,
